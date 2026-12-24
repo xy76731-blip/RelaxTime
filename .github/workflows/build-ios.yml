@@ -1,0 +1,58 @@
+name: Build Unsigned IPA (悠閒時光)
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+env:
+  GODOT_VERSION: "4.3-stable"
+  APP_NAME: "悠閒時光"
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Godot & Export Templates
+        run: |
+          curl -L -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_macos.universal.zip"
+          unzip -q godot.zip
+          mv Godot.app/Contents/MacOS/Godot /usr/local/bin/godot
+          chmod +x /usr/local/bin/godot
+
+          curl -L -o templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          unzip -q templates.tpz -d ~/.local/share/godot/export_templates/
+          mv ~/.local/share/godot/export_templates/templates ~/.local/share/godot/export_templates/${GODOT_VERSION//-/.}
+
+      - name: Export Xcode Project from Godot
+        run: |
+          mkdir -p build/ios
+          godot --headless --export-debug "iOS" "build/ios/game.xcodeproj"
+
+      - name: Compile Unsigned App (No Signing)
+        run: |
+          xcodebuild archive \
+            -project "build/ios/game.xcodeproj" \
+            -scheme "game" \
+            -configuration Release \
+            -archivePath "$PWD/build/app.xcarchive" \
+            -destination "generic/platform=iOS" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO
+
+      - name: Package into Unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -r "$PWD/build/app.xcarchive/Products/Applications/"*.app Payload/
+          zip -r "${APP_NAME}.ipa" Payload
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 悠閒時光-unsigned-ipa
+          path: "${{ env.APP_NAME }}.ipa"
