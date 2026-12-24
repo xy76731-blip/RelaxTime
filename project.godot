@@ -7,9 +7,13 @@ config_version=5
 [application]
 
 config/name="悠閒時光"
-run/main_scene="res://scenes/main.tscn"
+run/main_scene="res://scenes/loading.tscn"
 config/features=PackedStringArray("4.3", "Mobile")
 config/icon="res://icon_1024.png"
+boot_splash/show_image=true
+boot_splash/image="res://icon_1024.png"
+boot_splash/fullsize=true
+boot_splash/use_filter=true
 
 [display]
 
