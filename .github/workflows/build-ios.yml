@@ -18,14 +18,20 @@ jobs:
 
       - name: Install Godot & Export Templates
         run: |
+          # 下載 macOS 版 Godot CLI
           curl -L -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_macos.universal.zip"
           unzip -q godot.zip
           mv Godot.app/Contents/MacOS/Godot /usr/local/bin/godot
           chmod +x /usr/local/bin/godot
 
+          # ★ 修正：先建立 macOS Godot 讀取的範本資料夾
+          TEMPLATES_DIR="$HOME/Library/Application Support/Godot/export_templates"
+          mkdir -p "$TEMPLATES_DIR"
+
+          # 下載並解壓縮匯出範本
           curl -L -o templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
-          unzip -q templates.tpz -d ~/.local/share/godot/export_templates/
-          mv ~/.local/share/godot/export_templates/templates ~/.local/share/godot/export_templates/${GODOT_VERSION//-/.}
+          unzip -q templates.tpz -d "$TEMPLATES_DIR"
+          mv "$TEMPLATES_DIR/templates" "$TEMPLATES_DIR/${GODOT_VERSION//-/.}"
 
       - name: Export Xcode Project from Godot
         run: |
