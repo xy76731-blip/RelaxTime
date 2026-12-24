@@ -18,13 +18,13 @@ jobs:
 
       - name: Install Godot & Export Templates
         run: |
-          # 下載 macOS 版 Godot CLI
+          # 下載 macOS 版 Godot，保留完整 .app 結構（避免 macOS Killed: 9）
           curl -L -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_macos.universal.zip"
           unzip -q godot.zip
-          mv Godot.app/Contents/MacOS/Godot /usr/local/bin/godot
-          chmod +x /usr/local/bin/godot
+          mv Godot.app /Applications/Godot.app
+          xattr -cr /Applications/Godot.app
 
-          # ★ 修正：先建立 macOS Godot 讀取的範本資料夾
+          # 建立 macOS Godot 讀取的範本資料夾
           TEMPLATES_DIR="$HOME/Library/Application Support/Godot/export_templates"
           mkdir -p "$TEMPLATES_DIR"
 
@@ -36,7 +36,7 @@ jobs:
       - name: Export Xcode Project from Godot
         run: |
           mkdir -p build/ios
-          godot --headless --export-debug "iOS" "build/ios/game.xcodeproj"
+          /Applications/Godot.app/Contents/MacOS/Godot --headless --export-debug "iOS" "build/ios/game.xcodeproj"
 
       - name: Compile Unsigned App (No Signing)
         run: |
