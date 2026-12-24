@@ -33,8 +33,6 @@ jobs:
       - name: Export Xcode Project from Godot
         run: |
           mkdir -p build/ios
-          # ★ 關鍵修正：加上 || true，讓 Godot 產生完 build/ios/game.xcodeproj 後
-          # 即使它內建的簽名 archive 失敗，也繼續往下跑我們的無簽名編譯
           /Applications/Godot.app/Contents/MacOS/Godot --headless --export-debug "iOS" "build/ios/game.xcodeproj" || true
           ls -la build/ios
 
