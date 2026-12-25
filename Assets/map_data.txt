@@ -1,0 +1,6 @@
+# 格式：起點x 起點y 圖片名 x起~x迄 y起~y迄 觸發事件(0=無)
+0 0 grass 0~0 0~0 0
+1 0 grass 1~1 0~0 0
+0 1 grass 0~0 1~1 0
+1 1 grass 1~1 1~1 0
+2 2 storehouse 2~3 2~3 storehouse.swift
