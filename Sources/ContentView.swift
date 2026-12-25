@@ -12,11 +12,18 @@ struct ContentView: View {
                 SpriteView(scene: FarmScene.makeScene())
                     .ignoresSafeArea()
             } else {
-                // 滿版農場啟動圖 + 卡通農場風大進度條
-                Image("loading_bg")
-                    .resizable()
-                    .scaledToFill()
-                    .ignoresSafeArea()
+                // 改用直接讀檔方式顯示根目錄的 loading_bg.png
+                if let path = Bundle.main.path(forResource: "loading_bg", ofType: "png"),
+                   let uiImage = UIImage(contentsOfFile: path) {
+                    Image(uiImage: uiImage)
+                        .resizable()
+                        .scaledToFill()
+                        .ignoresSafeArea()
+                } else {
+                    // 找不到圖片時的柔和天空藍備用底色
+                    Color(red: 0.68, green: 0.85, blue: 0.92)
+                        .ignoresSafeArea()
+                }
                 
                 VStack {
                     Spacer()
