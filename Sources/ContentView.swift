@@ -128,6 +128,10 @@ struct ContentView: View {
             StorehouseEventView(gridCoord: coord, gold: $gold) {
                 withAnimation { activeEvent = nil }
             }
+        case "land.swift":
+            LandEventView(gridCoord: coord) {
+                withAnimation { activeEvent = nil }
+            }
         default:
             EmptyView()
         }
