@@ -1,45 +1,25 @@
-name: Build Unsigned IPA (悠閒時光 - Swift 2D)
-
-on:
-  workflow_dispatch:
-
-env:
-  APP_NAME: "悠閒時光"
-
-jobs:
-  build-ios:
-    runs-on: macos-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
+- name: Prepare App Icon Asset Catalog
+        run: |
+          mkdir -p Assets/Assets.xcassets/AppIcon.appiconset
+          cp icon_1024.png Assets/Assets.xcassets/AppIcon.appiconset/icon_1024.png
+          cat << 'EOF' > Assets/Assets.xcassets/Contents.json
+          {
+            "info" : { "author" : "xcode", "version" : 1 }
+          }
+          EOF
+          cat << 'EOF' > Assets/Assets.xcassets/AppIcon.appiconset/Contents.json
+          {
+            "images" : [
+              {
+                "filename" : "icon_1024.png",
+                "idiom" : "universal",
+                "platform" : "ios",
+                "size" : "1024x1024"
+              }
+            ],
+            "info" : { "author" : "xcode", "version" : 1 }
+          }
+          EOF
 
       - name: Generate Xcode Project
         run: xcodegen generate
-
-      - name: Compile Unsigned App (No Signing)
-        run: |
-          xcodebuild archive \
-            -project "RelaxTime.xcodeproj" \
-            -scheme "RelaxTime" \
-            -configuration Release \
-            -archivePath "$PWD/build/app.xcarchive" \
-            -destination "generic/platform=iOS" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            AD_HOC_CODE_SIGNING_ALLOWED=NO
-
-      - name: Package into Unsigned IPA
-        run: |
-          mkdir -p Payload
-          cp -r "$PWD/build/app.xcarchive/Products/Applications/"*.app Payload/
-          zip -r "${APP_NAME}.ipa" Payload
-
-      - name: Upload IPA Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: 悠閒時光-unsigned-ipa
-          path: "${{ env.APP_NAME }}.ipa"
