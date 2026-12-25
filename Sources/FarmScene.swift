@@ -24,6 +24,14 @@ class FarmScene: SKScene {
     private let tileW: CGFloat = 200.0
     private let tileH: CGFloat = 120.0
     
+    // 建築佔地尺寸對照表：(寬格數, 高格數)，未列出的預設為 (1, 1)
+    private let buildingSizes: [String: (w: Int, h: Int)] = [
+        "storehouse": (2, 2),
+        // 未來有新的大建築，直接加在這裡即可，例如：
+        // "windmill": (2, 2),
+        // "house": (3, 2)
+    ]
+    
     private let cam = SKCameraNode()
     private let worldNode = SKNode()
     
@@ -74,7 +82,7 @@ class FarmScene: SKScene {
         view.addGestureRecognizer(tap)
     }
     
-    // 讀取 Assets/map_data.txt
+    // 讀取簡化版 Assets/map_data.txt
     private func loadMapDatabase() {
         mapEntries.removeAll()
         guard let path = Bundle.main.path(forResource: "map_data", ofType: "txt"),
@@ -88,23 +96,26 @@ class FarmScene: SKScene {
             if line.isEmpty || line.hasPrefix("#") { continue }
             
             let parts = line.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-            guard parts.count >= 6,
+            guard parts.count >= 4,
                   let x = Int(parts[0]),
                   let y = Int(parts[1]) else { continue }
             
-            let xRange = parts[3].split(separator: "~").compactMap { Int($0) }
-            let yRange = parts[4].split(separator: "~").compactMap { Int($0) }
-            let minX = xRange.first ?? x
-            let maxX = xRange.last ?? x
-            let minY = yRange.first ?? y
-            let maxY = yRange.last ?? y
+            let imageName = parts[2]
+            let eventName = parts[3]
+            
+            // 自動查詢該圖片佔幾格（找不到就預設 1x1）
+            let size = buildingSizes[imageName] ?? (1, 1)
+            let minX = x
+            let maxX = x + size.w - 1
+            let minY = y
+            let maxY = y + size.h - 1
             
             let entry = MapTileEntry(
                 x: x, y: y,
-                imageName: parts[2],
+                imageName: imageName,
                 minX: minX, maxX: maxX,
                 minY: minY, maxY: maxY,
-                eventName: parts[5]
+                eventName: eventName
             )
             mapEntries.append(entry)
             
