@@ -20,27 +20,33 @@ struct LandEventView: View {
                 .foregroundColor(.brown)
             
             if let current = plot {
-                // 顯示目前種植的作物與 time.txt 進度
+                let cnName = GameDataManager.chineseName(for: current.cropName)
+                let remain = max(0, current.total - current.elapsed)
+                
                 VStack(spacing: 10) {
-                    Text("目前種植：\(current.cropName)")
-                        .font(.system(size: 22, weight: .bold))
+                    Text("目前種植：\(cnName)")
+                        .font(.system(size: 24, weight: .bold))
                         .foregroundColor(.green)
                     
-                    Text("進度：\(current.elapsed) / \(current.total) 秒")
-                        .font(.system(size: 20, weight: .semibold, design: .monospaced))
+                    Text("剩餘時間：\(GameDataManager.formatTime(seconds: remain))")
+                        .font(.system(size: 19, weight: .semibold, design: .rounded))
                         .foregroundColor(.primary)
                     
-                    ProgressView(value: Double(current.elapsed), total: Double(current.total))
+                    Text("\(GameDataManager.formatTime(seconds: current.elapsed)) / \(GameDataManager.formatTime(seconds: current.total))")
+                        .font(.system(size: 15))
+                        .foregroundColor(.secondary)
+                    
+                    ProgressView(value: Double(current.elapsed), total: Double(max(1, current.total)))
                         .tint(current.isReady ? .orange : .green)
-                        .scaleEffect(x: 1, y: 2.0, anchor: .center)
+                        .scaleEffect(x: 1, y: 2.2, anchor: .center)
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 8)
                     
                     if current.isReady {
                         Button(action: {
                             dataManager.harvestCrop(x: gx, y: gy)
                         }) {
-                            Text("收成 \(current.cropName)！")
+                            Text("收成 \(cnName)！")
                                 .font(.system(size: 20, weight: .black))
                                 .foregroundColor(.white)
                                 .padding(.horizontal, 24)
@@ -48,14 +54,9 @@ struct LandEventView: View {
                                 .background(Color.orange)
                                 .cornerRadius(16)
                         }
-                    } else {
-                        Text("生長中，請稍候...")
-                            .font(.system(size: 16))
-                            .foregroundColor(.secondary)
                     }
                 }
             } else {
-                // 空地：從 List.txt 列出所有可種植的作物
                 Text("選擇要種植的作物")
                     .font(.system(size: 18, weight: .medium))
                     .foregroundColor(.secondary)
@@ -63,14 +64,15 @@ struct LandEventView: View {
                 VStack(spacing: 10) {
                     ForEach(dataManager.cropDurations.keys.sorted(), id: \.self) { crop in
                         let totalSec = dataManager.cropDurations[crop] ?? 0
+                        let cnName = GameDataManager.chineseName(for: crop)
                         Button(action: {
                             dataManager.plantCrop(x: gx, y: gy, cropName: crop)
                         }) {
                             HStack {
-                                Text(crop)
+                                Text(cnName)
                                     .font(.system(size: 20, weight: .bold))
                                 Spacer()
-                                Text("\(totalSec) 秒")
+                                Text(GameDataManager.formatTime(seconds: totalSec))
                                     .font(.system(size: 16))
                             }
                             .foregroundColor(.white)
@@ -95,13 +97,10 @@ struct LandEventView: View {
             .padding(.top, 4)
         }
         .padding(26)
-        .frame(maxWidth: 360)
+        .frame(maxWidth: 370)
         .background(Color(red: 0.99, green: 0.96, blue: 0.88))
         .cornerRadius(24)
-        .overlay(
-            RoundedRectangle(cornerRadius: 24)
-                .stroke(Color.brown, lineWidth: 4)
-        )
+        .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.brown, lineWidth: 4))
         .shadow(radius: 15)
     }
 }
