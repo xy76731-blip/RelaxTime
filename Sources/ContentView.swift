@@ -5,22 +5,25 @@ struct ContentView: View {
     @State private var progress: CGFloat = 0.0
     @State private var isLoaded = false
     @ObservedObject var dataManager = GameDataManager.shared
+    
     @State private var activeEvent: (name: String, coord: String)? = nil
+    @State private var farmScene: FarmScene? = nil
+    
+    // 底部懸浮種子工具列（點空地出現，滑動地圖或點空白處自動隱藏）
+    @State private var showSeedBar = false
+    @State private var selectedSeedCrop: String? = nil
     
     var body: some View {
         ZStack {
             if isLoaded {
-                SpriteView(scene: FarmScene.makeScene { eventName, coord in
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
-                        activeEvent = (eventName, coord)
-                    }
-                })
-                .ignoresSafeArea()
+                if let scene = farmScene {
+                    SpriteView(scene: scene)
+                        .ignoresSafeArea()
+                }
                 
                 // 頂部狀態列：左上角等級經驗、右上角金幣
                 VStack {
                     HStack {
-                        // 左上角：等級與經驗值
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Lv.\(dataManager.level)")
                                 .font(.system(size: 20, weight: .black, design: .rounded))
@@ -43,7 +46,6 @@ struct ContentView: View {
                         
                         Spacer()
                         
-                        // 右上角：金幣
                         HStack(spacing: 10) {
                             if let path = Bundle.main.path(forResource: "gold", ofType: "png"),
                                let uiImage = UIImage(contentsOfFile: path) {
@@ -65,7 +67,69 @@ struct ContentView: View {
                         .padding(.top, 20)
                         .padding(.trailing, 24)
                     }
+                    
                     Spacer()
+                    
+                    // 底部懸浮種子列（支援滑過多塊空地批量種植）
+                    if showSeedBar {
+                        HStack(spacing: 14) {
+                            ForEach(dataManager.cropDurations.keys.sorted(), id: \.self) { crop in
+                                let isSelected = (selectedSeedCrop == crop)
+                                let totalSec = dataManager.cropDurations[crop] ?? 0
+                                Button(action: {
+                                    selectedSeedCrop = isSelected ? nil : crop
+                                    farmScene?.activePlantCrop = selectedSeedCrop
+                                }) {
+                                    VStack(spacing: 4) {
+                                        if let path = Bundle.main.path(forResource: crop, ofType: "png"),
+                                           let uiImg = UIImage(contentsOfFile: path) {
+                                            Image(uiImage: uiImg)
+                                                .resizable()
+                                                .scaledToFit()
+                                                .frame(width: 42, height: 42)
+                                        } else {
+                                            Image(systemName: "leaf.fill")
+                                                .font(.system(size: 28))
+                                                .foregroundColor(.green)
+                                        }
+                                        Text(GameDataManager.chineseName(for: crop))
+                                            .font(.system(size: 14, weight: .bold))
+                                            .foregroundColor(.brown)
+                                        Text(GameDataManager.formatTime(seconds: totalSec))
+                                            .font(.system(size: 11))
+                                            .foregroundColor(.secondary)
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 10)
+                                    .background(isSelected ? Color.yellow.opacity(0.45) : Color.white.opacity(0.95))
+                                    .cornerRadius(14)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14)
+                                            .stroke(isSelected ? Color.orange : Color.brown.opacity(0.4), lineWidth: isSelected ? 3 : 1)
+                                    )
+                                }
+                            }
+                            
+                            Button(action: {
+                                withAnimation {
+                                    showSeedBar = false
+                                    selectedSeedCrop = nil
+                                    farmScene?.activePlantCrop = nil
+                                }
+                            }) {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 28))
+                                    .foregroundColor(.gray)
+                            }
+                        }
+                        .padding(12)
+                        .background(Color(red: 0.99, green: 0.96, blue: 0.88).opacity(0.96))
+                        .cornerRadius(20)
+                        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.brown, lineWidth: 3))
+                        .shadow(radius: 10)
+                        .padding(.bottom, 26)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
                 
                 if let event = activeEvent {
@@ -119,8 +183,35 @@ struct ContentView: View {
                     }
                     .padding(.bottom, 70)
                 }
-                .onAppear { startLoading() }
+                .onAppear {
+                    setupScene()
+                    startLoading()
+                }
             }
+        }
+    }
+    
+    private func setupScene() {
+        if farmScene == nil {
+            farmScene = FarmScene.makeScene(
+                onEvent: { eventName, coord in
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                        activeEvent = (eventName, coord)
+                    }
+                },
+                onEmptyLandTapped: { _, _ in
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                        showSeedBar = true
+                    }
+                },
+                onDismissFloatingUI: {
+                    withAnimation {
+                        showSeedBar = false
+                        selectedSeedCrop = nil
+                        farmScene?.activePlantCrop = nil
+                    }
+                }
+            )
         }
     }
     
