@@ -11,17 +11,17 @@ struct CropPlotState: Codable {
     
     var isReady: Bool { elapsed >= total }
     
-    // 依據進度回傳 1~4 階段
+    // 依據進度回傳 1~3 階段
     var stage: Int {
-        if isReady { return 4 }
         let ratio = Double(elapsed) / Double(max(1, total))
-        if ratio < 0.33 { return 1 }
-        if ratio < 0.66 { return 2 }
-        return 3
+        if ratio < 0.33 { return 1 }   // 剛種下：grass1.png
+        if ratio < 0.66 { return 2 }   // 過一陣子：grass2.png
+        return 3                       // 再過一陣子 / 完全體：grass3.png
     }
     
+    // 對應 Assets/{作物}1.png、{作物}2.png、{作物}3.png
     var stageImageName: String {
-        return "\(cropName)_stage\(stage)"
+        return "\(cropName)\(stage)"
     }
 }
 
@@ -48,7 +48,8 @@ class GameDataManager: ObservableObject {
     // 中文名稱對照表（未來新增作物加在這裡）
     static let cropChineseNames: [String: String] = [
         "wheat": "小麥",
-        "strawberry": "草莓"
+        "strawberry": "草莓",
+        "grass": "牧草"
     ]
     
     static func chineseName(for crop: String) -> String {
