@@ -17,20 +17,43 @@ struct ContentView: View {
                 })
                 .ignoresSafeArea()
                 
-                // 右上角金幣 UI（從使用者專屬存檔讀取）
+                // 頂部狀態列：左上角等級經驗、右上角金幣
                 VStack {
                     HStack {
+                        // 左上角：等級與經驗值
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Lv.\(dataManager.level)")
+                                .font(.system(size: 20, weight: .black, design: .rounded))
+                                .foregroundColor(.white)
+                            let req = max(1, dataManager.expRequiredForCurrentLevel())
+                            Text("EXP \(dataManager.exp)/\(req)")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(.yellow)
+                            ProgressView(value: Double(dataManager.exp), total: Double(req))
+                                .tint(.yellow)
+                                .frame(width: 110)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Color.black.opacity(0.45))
+                        .cornerRadius(18)
+                        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.8), lineWidth: 2))
+                        .padding(.top, 20)
+                        .padding(.leading, 24)
+                        
                         Spacer()
+                        
+                        // 右上角：金幣
                         HStack(spacing: 10) {
                             if let path = Bundle.main.path(forResource: "gold", ofType: "png"),
                                let uiImage = UIImage(contentsOfFile: path) {
                                 Image(uiImage: uiImage)
                                     .resizable()
                                     .scaledToFit()
-                                    .frame(width: 44, height: 44)
+                                    .frame(width: 40, height: 40)
                             }
                             Text("\(dataManager.gold)")
-                                .font(.system(size: 26, weight: .black, design: .rounded))
+                                .font(.system(size: 24, weight: .black, design: .rounded))
                                 .foregroundColor(.white)
                                 .shadow(color: .black.opacity(0.6), radius: 2, x: 0, y: 1)
                         }
@@ -110,6 +133,14 @@ struct ContentView: View {
             }
         case "land.swift":
             LandEventView(gridCoord: coord) {
+                withAnimation { activeEvent = nil }
+            }
+        case "order.swift":
+            OrderEventView(gridCoord: coord) {
+                withAnimation { activeEvent = nil }
+            }
+        case "factory.swift":
+            FactoryEventView(gridCoord: coord) {
                 withAnimation { activeEvent = nil }
             }
         default:
