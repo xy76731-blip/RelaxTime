@@ -2,7 +2,6 @@ import SwiftUI
 
 struct StorehouseEventView: View {
     let gridCoord: String
-    @Binding var gold: Int
     @ObservedObject var dataManager = GameDataManager.shared
     var onClose: () -> Void
     
@@ -21,17 +20,26 @@ struct StorehouseEventView: View {
             } else {
                 VStack(spacing: 10) {
                     ForEach(dataManager.resources.keys.sorted(), id: \.self) { name in
-                        HStack {
-                            Text(name)
-                                .font(.system(size: 20, weight: .bold))
+                        HStack(spacing: 12) {
+                            // 讀取倉庫圖示：{作物}_icon.png（200x200）
+                            if let path = Bundle.main.path(forResource: "\(name)_icon", ofType: "png"),
+                               let uiImg = UIImage(contentsOfFile: path) {
+                                Image(uiImage: uiImg)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: 44, height: 44)
+                            }
+                            
+                            Text(GameDataManager.chineseName(for: name))
+                                .font(.system(size: 21, weight: .bold))
                                 .foregroundColor(.primary)
                             Spacer()
                             Text("x \(dataManager.resources[name] ?? 0)")
-                                .font(.system(size: 20, weight: .black, design: .rounded))
+                                .font(.system(size: 21, weight: .black, design: .rounded))
                                 .foregroundColor(.orange)
                         }
                         .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
+                        .padding(.vertical, 8)
                         .background(Color.white.opacity(0.85))
                         .cornerRadius(12)
                     }
@@ -40,7 +48,7 @@ struct StorehouseEventView: View {
             
             HStack(spacing: 14) {
                 Button(action: {
-                    gold += 50
+                    dataManager.addGold(50)
                 }) {
                     Text("測試 +50 金幣")
                         .font(.system(size: 17, weight: .bold))
@@ -63,13 +71,10 @@ struct StorehouseEventView: View {
             }
         }
         .padding(26)
-        .frame(maxWidth: 360)
+        .frame(maxWidth: 380)
         .background(Color(red: 0.99, green: 0.96, blue: 0.88))
         .cornerRadius(24)
-        .overlay(
-            RoundedRectangle(cornerRadius: 24)
-                .stroke(Color.brown, lineWidth: 4)
-        )
+        .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.brown, lineWidth: 4))
         .shadow(radius: 15)
     }
 }
