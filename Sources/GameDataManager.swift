@@ -1,42 +1,98 @@
 import Foundation
 import Combine
 
-struct CropPlotState {
-    let x: Int
-    let y: Int
-    let cropName: String
+// 單一作物在土地上的狀態
+struct CropPlotState: Codable {
+    var x: Int
+    var y: Int
+    var cropName: String
     var elapsed: Int
-    let total: Int
+    var total: Int
     
     var isReady: Bool { elapsed >= total }
+    
+    // 依據進度回傳 1~4 階段
+    var stage: Int {
+        if isReady { return 4 }
+        let ratio = Double(elapsed) / Double(max(1, total))
+        if ratio < 0.33 { return 1 }
+        if ratio < 0.66 { return 2 }
+        return 3
+    }
+    
+    var stageImageName: String {
+        return "\(cropName)_stage\(stage)"
+    }
+}
+
+// 地圖物件紀錄（可被長按移動）
+struct SavedMapEntry: Codable {
+    var id: String
+    var x: Int
+    var y: Int
+    var imageName: String
+    var eventName: String
+}
+
+// 使用者專屬完整存檔結構（放進 Documents/user_data.json）
+struct UserSaveData: Codable {
+    var gold: Int = 100
+    var resources: [String: Int] = [:]
+    var plots: [String: CropPlotState] = [:]
+    var mapEntries: [SavedMapEntry]? = nil
 }
 
 class GameDataManager: ObservableObject {
     static let shared = GameDataManager()
     
-    // 作物總時間表（讀取自 Assets/List.txt）
+    // 中文名稱對照表（未來新增作物加在這裡）
+    static let cropChineseNames: [String: String] = [
+        "wheat": "小麥",
+        "strawberry": "草莓"
+    ]
+    
+    static func chineseName(for crop: String) -> String {
+        return cropChineseNames[crop] ?? crop
+    }
+    
+    // 時間格式化：超過 60 秒顯示「X 分鐘」，超過 1 小時顯示「X 小時 Y 分鐘」
+    static func formatTime(seconds: Int) -> String {
+        let s = max(0, seconds)
+        if s >= 3600 {
+            let h = s / 3600
+            let m = (s % 3600) / 60
+            return m > 0 ? "\(h) 小時 \(m) 分鐘" : "\(h) 小時"
+        } else if s >= 60 {
+            let m = s / 60
+            let rem = s % 60
+            return rem > 0 ? "\(m) 分 \(rem) 秒" : "\(m) 分鐘"
+        } else {
+            return "\(s) 秒"
+        }
+    }
+    
     @Published var cropDurations: [String: Int] = [:]
-    // 每塊土地的即時種植狀態（永久保存於 Documents/time.txt）
-    @Published var plots: [String: CropPlotState] = [:]
-    // 倉庫資源數量（永久保存於 Documents/resources.txt）
+    @Published var gold: Int = 100
     @Published var resources: [String: Int] = [:]
+    @Published var plots: [String: CropPlotState] = [:]
+    @Published var mapEntries: [SavedMapEntry] = []
     
     private var timer: AnyCancellable?
     
     private var documentsURL: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     }
-    private var timeFileURL: URL { documentsURL.appendingPathComponent("time.txt") }
-    private var resourcesFileURL: URL { documentsURL.appendingPathComponent("resources.txt") }
+    private var saveFileURL: URL {
+        documentsURL.appendingPathComponent("user_data.json")
+    }
     
     init() {
         loadCropList()
-        loadTimeFile()
-        loadResourcesFile()
+        loadUserData()
         startTicker()
     }
     
-    // 1. 讀取 Assets/List.txt
+    // 1. 讀取唯讀的 Assets/List.txt
     private func loadCropList() {
         cropDurations.removeAll()
         if let path = Bundle.main.path(forResource: "List", ofType: "txt"),
@@ -50,64 +106,110 @@ class GameDataManager: ObservableObject {
                 }
             }
         }
-        // 保底預設值
         if cropDurations.isEmpty {
             cropDurations = ["wheat": 120, "strawberry": 10800]
         }
     }
     
-    // 2. 讀取 Documents/time.txt（格式：1 1 wheat 1/120）
-    private func loadTimeFile() {
-        plots.removeAll()
-        guard let content = try? String(contentsOf: timeFileURL, encoding: .utf8) else { return }
-        for raw in content.components(separatedBy: .newlines) {
-            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if line.isEmpty { continue }
-            let parts = line.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-            if parts.count >= 4,
-               let x = Int(parts[0]),
-               let y = Int(parts[1]) {
-                let crop = parts[2]
-                let timeParts = parts[3].split(separator: "/").compactMap { Int($0) }
-                if timeParts.count == 2 {
-                    let key = "\(x),\(y)"
-                    plots[key] = CropPlotState(x: x, y: y, cropName: crop, elapsed: timeParts[0], total: timeParts[1])
-                }
+    // 2. 讀取使用者專屬存檔 user_data.json
+    private func loadUserData() {
+        if let data = try? Data(contentsOf: saveFileURL),
+           let decoded = try? JSONDecoder().decode(UserSaveData.self, from: data) {
+            self.gold = decoded.gold
+            self.resources = decoded.resources
+            self.plots = decoded.plots
+            if let savedMap = decoded.mapEntries, !savedMap.isEmpty {
+                self.mapEntries = savedMap
+                return
             }
+        }
+        // 第一次遊玩或尚未儲存過地圖時，從預設 map_data.txt 載入
+        loadDefaultMapData()
+    }
+    
+    // 3. 儲存使用者專屬存檔 user_data.json
+    func saveUserData() {
+        let payload = UserSaveData(
+            gold: gold,
+            resources: resources,
+            plots: plots,
+            mapEntries: mapEntries
+        )
+        if let data = try? JSONEncoder().encode(payload) {
+            try? data.write(to: saveFileURL, options: .atomic)
         }
     }
     
-    // 3. 寫入 Documents/time.txt（永久保存，不可洗掉）
-    private func saveTimeFile() {
-        let lines = plots.values
-            .sorted { ($0.x, $0.y) < ($1.x, $1.y) }
-            .map { "\($0.x) \($0.y) \($0.cropName) \($0.elapsed)/\($0.total)" }
-        let content = lines.joined(separator: "\n")
-        try? content.write(to: timeFileURL, atomically: true, encoding: .utf8)
-    }
-    
-    // 4. 讀取 Documents/resources.txt（格式：wheat 5）
-    private func loadResourcesFile() {
-        resources.removeAll()
-        guard let content = try? String(contentsOf: resourcesFileURL, encoding: .utf8) else { return }
-        for raw in content.components(separatedBy: .newlines) {
-            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if line.isEmpty { continue }
+    // 讀取預設 Assets/map_data.txt
+    private func loadDefaultMapData() {
+        mapEntries.removeAll()
+        guard let path = Bundle.main.path(forResource: "map_data", ofType: "txt"),
+              let content = try? String(contentsOfFile: path, encoding: .utf8) else { return }
+        
+        for (idx, rawLine) in content.components(separatedBy: .newlines).enumerated() {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty || line.hasPrefix("#") { continue }
             let parts = line.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-            if parts.count >= 2, let count = Int(parts[1]) {
-                resources[parts[0]] = count
-            }
+            guard parts.count >= 4,
+                  let x = Int(parts[0]),
+                  let y = Int(parts[1]) else { continue }
+            
+            mapEntries.append(SavedMapEntry(
+                id: "\(parts[2])_\(x)_\(y)_\(idx)",
+                x: x,
+                y: y,
+                imageName: parts[2],
+                eventName: parts[3]
+            ))
         }
+        saveUserData()
     }
     
-    // 5. 寫入 Documents/resources.txt
-    private func saveResourcesFile() {
-        let lines = resources.keys.sorted().map { "\($0) \(resources[$0] ?? 0)" }
-        let content = lines.joined(separator: "\n")
-        try? content.write(to: resourcesFileURL, atomically: true, encoding: .utf8)
+    // 長按移動地圖物件（土地或倉庫）
+    func moveMapEntry(id: String, toX newX: Int, toY newY: Int) {
+        guard let index = mapEntries.firstIndex(where: { $0.id == id }) else { return }
+        let oldX = mapEntries[index].x
+        let oldY = mapEntries[index].y
+        if oldX == newX && oldY == newY { return }
+        
+        mapEntries[index].x = newX
+        mapEntries[index].y = newY
+        
+        // 如果這塊土地上有種植作物，一起搬移它的種植進度紀錄
+        let oldKey = "\(oldX),\(oldY)"
+        let newKey = "\(newX),\(newY)"
+        if var plot = plots.removeValue(forKey: oldKey) {
+            plot.x = newX
+            plot.y = newY
+            plots[newKey] = plot
+        }
+        saveUserData()
     }
     
-    // 每秒自動推進所有已種植土地的計時，並保存至 time.txt
+    // 增加金幣
+    func addGold(_ amount: Int) {
+        gold += amount
+        saveUserData()
+    }
+    
+    // 種植作物
+    func plantCrop(x: Int, y: Int, cropName: String) {
+        let total = cropDurations[cropName] ?? 120
+        let key = "\(x),\(y)"
+        plots[key] = CropPlotState(x: x, y: y, cropName: cropName, elapsed: 0, total: total)
+        saveUserData()
+    }
+    
+    // 收成作物
+    func harvestCrop(x: Int, y: Int) {
+        let key = "\(x),\(y)"
+        guard let plot = plots[key], plot.isReady else { return }
+        resources[plot.cropName, default: 0] += 1
+        plots.removeValue(forKey: key)
+        saveUserData()
+    }
+    
+    // 每秒推進所有種植中作物的時間
     private func startTicker() {
         timer = Timer.publish(every: 1.0, on: .main, in: .common)
             .autoconnect()
@@ -122,26 +224,8 @@ class GameDataManager: ObservableObject {
                     }
                 }
                 if changed {
-                    self.saveTimeFile()
+                    self.saveUserData()
                 }
             }
-    }
-    
-    // 種植作物
-    func plantCrop(x: Int, y: Int, cropName: String) {
-        let total = cropDurations[cropName] ?? 120
-        let key = "\(x),\(y)"
-        plots[key] = CropPlotState(x: x, y: y, cropName: cropName, elapsed: 0, total: total)
-        saveTimeFile()
-    }
-    
-    // 收成作物（加入倉庫資源清單，並移除該格種植紀錄）
-    func harvestCrop(x: Int, y: Int) {
-        let key = "\(x),\(y)"
-        guard let plot = plots[key], plot.isReady else { return }
-        resources[plot.cropName, default: 0] += 1
-        plots.removeValue(forKey: key)
-        saveTimeFile()
-        saveResourcesFile()
     }
 }
