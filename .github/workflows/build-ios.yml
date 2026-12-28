@@ -1,10 +1,10 @@
-name: Build Unsigned IPA (悠閒時光 - Swift 2D)
+name: Build Unsigned IPA (悠閒農場 - Swift 2D)
 
 on:
   workflow_dispatch:
 
 env:
-  APP_NAME: "悠閒時光"
+  APP_NAME: "悠閒農場"
 
 jobs:
   build-ios:
@@ -64,5 +64,5 @@ jobs:
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: 悠閒時光-unsigned-ipa
+          name: 悠閒農場-unsigned-ipa
           path: "${{ env.APP_NAME }}.ipa"
