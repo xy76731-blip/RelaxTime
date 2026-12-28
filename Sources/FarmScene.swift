@@ -1,54 +1,30 @@
 import SpriteKit
-
-// 地圖單筆資料結構
-struct MapTileEntry {
-    let x: Int
-    let y: Int
-    let imageName: String
-    let minX: Int
-    let maxX: Int
-    let minY: Int
-    let maxY: Int
-    let eventName: String // "0" 代表不觸發事件
-    
-    var spanX: Int { maxX - minX + 1 }
-    var spanY: Int { maxY - minY + 1 }
-    
-    func contains(gx: Int, gy: Int) -> Bool {
-        return gx >= minX && gx <= maxX && gy >= minY && gy <= maxY
-    }
-}
+import Combine
 
 class FarmScene: SKScene {
-    // 基準菱形草坪尺寸
     private let tileW: CGFloat = 200.0
     private let tileH: CGFloat = 120.0
     
-    // 建築佔地尺寸對照表：(寬格數, 高格數)，未列出的預設為 (1, 1)
+    // 建築佔地尺寸對照表
     private let buildingSizes: [String: (w: Int, h: Int)] = [
-        "storehouse": (2, 2),
-        // 未來有新的大建築，直接加在這裡即可，例如：
-        // "windmill": (2, 2),
-        // "house": (3, 2)
+        "storehouse": (2, 2)
     ]
     
     private let cam = SKCameraNode()
     private let worldNode = SKNode()
+    private var tileNodes: [String: SKSpriteNode] = [:]
+    private var cropNodes: [String: SKSpriteNode] = [:]
     
-    private var mapEntries: [MapTileEntry] = []
     private var mapMinX = 0, mapMaxX = 3
     private var mapMinY = 0, mapMaxY = 3
+    private var minCamX: CGFloat = -400, maxCamX: CGFloat = 400
+    private var minCamY: CGFloat = -400, maxCamY: CGFloat = 400
     
-    // 鏡頭移動邊界（像素）
-    private var minCamX: CGFloat = -400
-    private var maxCamX: CGFloat = 400
-    private var minCamY: CGFloat = -400
-    private var maxCamY: CGFloat = 400
+    // 長按移動狀態
+    private var draggingEntryId: String? = nil
+    private var cancellables = Set<AnyCancellable>()
     
-    // 事件觸發回呼（API 給 ContentView 接）
     var onEventTriggered: ((String, String) -> Void)?
-    
-    // 圖片快取，避免重複讀檔
     private var textureCache: [String: SKTexture] = [:]
     
     static func makeScene(onEvent: @escaping (String, String) -> Void) -> FarmScene {
@@ -61,17 +37,18 @@ class FarmScene: SKScene {
     override func didMove(to view: SKView) {
         backgroundColor = SKColor(red: 0.68, green: 0.85, blue: 0.92, alpha: 1.0)
         addChild(worldNode)
-        
         camera = cam
         addChild(cam)
         
-        loadMapDatabase()
-        buildFixedMap()
-        
-        // 初始鏡頭對準地圖正中心
+        rebuildMap()
         cam.position = CGPoint(x: (minCamX + maxCamX) / 2, y: (minCamY + maxCamY) / 2)
         
-        // 手勢：拖曳移動、雙指縮放、點擊觸發
+        // 監聽資料變化（作物成長階段改變時自動更新圖片）
+        GameDataManager.shared.$plots
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshCropOverlays() }
+            .store(in: &cancellables)
+        
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         view.addGestureRecognizer(pan)
         
@@ -80,104 +57,87 @@ class FarmScene: SKScene {
         
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         view.addGestureRecognizer(tap)
+        
+        // 長按 0.5 秒進入拖曳移動模式
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+        longPress.minimumPressDuration = 0.5
+        view.addGestureRecognizer(longPress)
     }
     
-    // 讀取簡化版 Assets/map_data.txt
-    private func loadMapDatabase() {
-        mapEntries.removeAll()
-        guard let path = Bundle.main.path(forResource: "map_data", ofType: "txt"),
-              let content = try? String(contentsOfFile: path, encoding: .utf8) else {
-            return
-        }
+    private func rebuildMap() {
+        worldNode.removeAllChildren()
+        tileNodes.removeAll()
+        cropNodes.removeAll()
+        
+        let entries = GameDataManager.shared.mapEntries
+        guard !entries.isEmpty else { return }
         
         var foundFirst = false
-        for rawLine in content.components(separatedBy: .newlines) {
-            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            if line.isEmpty || line.hasPrefix("#") { continue }
-            
-            let parts = line.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-            guard parts.count >= 4,
-                  let x = Int(parts[0]),
-                  let y = Int(parts[1]) else { continue }
-            
-            let imageName = parts[2]
-            let eventName = parts[3]
-            
-            // 自動查詢該圖片佔幾格（找不到就預設 1x1）
-            let size = buildingSizes[imageName] ?? (1, 1)
-            let minX = x
-            let maxX = x + size.w - 1
-            let minY = y
-            let maxY = y + size.h - 1
-            
-            let entry = MapTileEntry(
-                x: x, y: y,
-                imageName: imageName,
-                minX: minX, maxX: maxX,
-                minY: minY, maxY: maxY,
-                eventName: eventName
-            )
-            mapEntries.append(entry)
+        for entry in entries {
+            let size = buildingSizes[entry.imageName] ?? (1, 1)
+            let minX = entry.x, maxX = entry.x + size.w - 1
+            let minY = entry.y, maxY = entry.y + size.h - 1
             
             if !foundFirst {
-                mapMinX = minX; mapMaxX = maxX
-                mapMinY = minY; mapMaxY = maxY
+                mapMinX = minX; mapMaxX = maxX; mapMinY = minY; mapMaxY = maxY
                 foundFirst = true
             } else {
-                mapMinX = min(mapMinX, minX)
-                mapMaxX = max(mapMaxX, maxX)
-                mapMinY = min(mapMinY, minY)
-                mapMaxY = max(mapMaxY, maxY)
+                mapMinX = min(mapMinX, minX); mapMaxX = max(mapMaxX, maxX)
+                mapMinY = min(mapMinY, minY); mapMaxY = max(mapMaxY, maxY)
             }
-        }
-        
-        // 計算固定地圖的攝影機可移動像素範圍（外加一小圈緩衝）
-        let pTop = gridToIso(x: CGFloat(mapMinX), y: CGFloat(mapMinY))
-        let pBottom = gridToIso(x: CGFloat(mapMaxX), y: CGFloat(mapMaxY))
-        let pLeft = gridToIso(x: CGFloat(mapMinX), y: CGFloat(mapMaxY))
-        let pRight = gridToIso(x: CGFloat(mapMaxX), y: CGFloat(mapMinY))
-        
-        let pad: CGFloat = 150
-        minCamX = pLeft.x - pad
-        maxCamX = pRight.x + pad
-        minCamY = pBottom.y - pad
-        maxCamY = pTop.y + pad
-    }
-    
-    // 依據資料庫建立固定地圖
-    private func buildFixedMap() {
-        worldNode.removeAllChildren()
-        
-        for entry in mapEntries {
-            // 取得佔地中心點座標
-            let centerX = CGFloat(entry.minX + entry.maxX) / 2.0
-            let centerY = CGFloat(entry.minY + entry.maxY) / 2.0
-            let pos = gridToIso(x: centerX, y: centerY)
             
-            // 多格佔地自動放大（例如 2x2 的 storehouse 寬高就是 2 倍）
-            let scale = CGFloat(max(entry.spanX, entry.spanY))
+            let centerX = CGFloat(minX + maxX) / 2.0
+            let centerY = CGFloat(minY + maxY) / 2.0
+            let pos = gridToIso(x: centerX, y: centerY)
+            let scale = CGFloat(max(size.w, size.h))
             let drawSize = CGSize(width: tileW * scale, height: tileH * scale)
             
             let sprite: SKSpriteNode
             if let tex = getTexture(named: entry.imageName) {
                 sprite = SKSpriteNode(texture: tex, size: drawSize)
             } else {
-                // 找不到圖片時的占位方塊，方便除錯
                 sprite = SKSpriteNode(color: .systemPink.withAlphaComponent(0.6), size: drawSize)
             }
-            
             sprite.position = pos
-            sprite.zPosition = CGFloat(entry.maxX + entry.maxY)
+            sprite.zPosition = CGFloat(maxX + maxY)
+            sprite.name = entry.id
             worldNode.addChild(sprite)
+            tileNodes[entry.id] = sprite
+        }
+        
+        let pTop = gridToIso(x: CGFloat(mapMinX), y: CGFloat(mapMinY))
+        let pBottom = gridToIso(x: CGFloat(mapMaxX), y: CGFloat(mapMaxY))
+        let pLeft = gridToIso(x: CGFloat(mapMinX), y: CGFloat(mapMaxY))
+        let pRight = gridToIso(x: CGFloat(mapMaxX), y: CGFloat(mapMinY))
+        
+        let pad: CGFloat = 200
+        minCamX = pLeft.x - pad; maxCamX = pRight.x + pad
+        minCamY = pBottom.y - pad; maxCamY = pTop.y + pad
+        
+        refreshCropOverlays()
+    }
+    
+    // 更新所有土地上的 4 階段作物圖片（200x120）
+    private func refreshCropOverlays() {
+        for (_, node) in cropNodes { node.removeFromParent() }
+        cropNodes.removeAll()
+        
+        let plots = GameDataManager.shared.plots
+        for (key, plot) in plots {
+            let pos = gridToIso(x: CGFloat(plot.x), y: CGFloat(plot.y))
+            let size = CGSize(width: tileW, height: tileH)
             
-            // 座標標示文字（測試用）
-            let label = SKLabelNode(text: "\(entry.x),\(entry.y)")
-            label.fontSize = 18
-            label.fontName = "Helvetica-Bold"
-            label.fontColor = .white
-            label.verticalAlignmentMode = .center
-            label.zPosition = 1
-            sprite.addChild(label)
+            let cropSprite: SKSpriteNode
+            if let tex = getTexture(named: plot.stageImageName) {
+                cropSprite = SKSpriteNode(texture: tex, size: size)
+            } else {
+                // 尚未補上階段圖片時的淡綠色小圓點提醒
+                cropSprite = SKSpriteNode(color: plot.isReady ? .orange.withAlphaComponent(0.75) : .green.withAlphaComponent(0.55), size: CGSize(width: 48, height: 28))
+            }
+            cropSprite.position = pos
+            cropSprite.zPosition = CGFloat(plot.x + plot.y) + 0.5
+            worldNode.addChild(cropSprite)
+            cropNodes[key] = cropSprite
         }
     }
     
@@ -191,9 +151,7 @@ class FarmScene: SKScene {
     }
     
     private func gridToIso(x: CGFloat, y: CGFloat) -> CGPoint {
-        let px = (x - y) * (tileW / 2.0)
-        let py = -(x + y) * (tileH / 2.0)
-        return CGPoint(x: px, y: py)
+        CGPoint(x: (x - y) * (tileW / 2.0), y: -(x + y) * (tileH / 2.0))
     }
     
     private func isoToGrid(pos: CGPoint) -> (Int, Int) {
@@ -202,14 +160,20 @@ class FarmScene: SKScene {
         return (Int(round(x)), Int(round(y)))
     }
     
-    // MARK: - 觸控與邊界限制
+    private func findEntry(at gx: Int, gy: Int) -> SavedMapEntry? {
+        return GameDataManager.shared.mapEntries.reversed().first { entry in
+            let size = buildingSizes[entry.imageName] ?? (1, 1)
+            return gx >= entry.x && gx <= entry.x + size.w - 1 &&
+                   gy >= entry.y && gy <= entry.y + size.h - 1
+        }
+    }
+    
+    // MARK: - 手勢操作
     @objc private func handlePan(_ sender: UIPanGestureRecognizer) {
-        guard let view = self.view else { return }
+        guard draggingEntryId == nil, let view = self.view else { return }
         let translation = sender.translation(in: view)
         let newX = cam.position.x - translation.x * cam.xScale
         let newY = cam.position.y + translation.y * cam.yScale
-        
-        // 限制鏡頭不可超出固定地圖邊界
         cam.position.x = min(max(newX, minCamX), maxCamX)
         cam.position.y = min(max(newY, minCamY), maxCamY)
         sender.setTranslation(.zero, in: view)
@@ -218,20 +182,47 @@ class FarmScene: SKScene {
     @objc private func handlePinch(_ sender: UIPinchGestureRecognizer) {
         if sender.state == .changed {
             let newScale = cam.xScale / sender.scale
-            // 提高最大放大倍率：0.25 代表最高放大 4 倍，2.5 代表最遠縮小
             cam.setScale(min(max(newScale, 0.25), 2.5))
             sender.scale = 1.0
         }
     }
     
     @objc private func handleTap(_ sender: UITapGestureRecognizer) {
-        let viewPoint = sender.location(in: self.view)
-        let scenePoint = convertPoint(fromView: viewPoint)
+        guard draggingEntryId == nil else { return }
+        let scenePoint = convertPoint(fromView: sender.location(in: self.view))
         let (gx, gy) = isoToGrid(pos: scenePoint)
         
-        // 由最上層往回找，找到第一個包含 (gx, gy) 且有事件的項目
-        if let hit = mapEntries.reversed().first(where: { $0.contains(gx: gx, gy: gy) && $0.eventName != "0" }) {
-            onEventTriggered?(hit.eventName, "\(gx),\(gy)")
+        if let hit = findEntry(at: gx, gy: gy), hit.eventName != "0" {
+            onEventTriggered?(hit.eventName, "\(hit.x),\(hit.y)")
+        }
+    }
+    
+    @objc private func handleLongPress(_ sender: UILongPressGestureRecognizer) {
+        let scenePoint = convertPoint(fromView: sender.location(in: self.view))
+        let (gx, gy) = isoToGrid(pos: scenePoint)
+        
+        switch sender.state {
+        case .began:
+            if let hit = findEntry(at: gx, gy: gy), hit.imageName != "grass" {
+                draggingEntryId = hit.id
+                if let node = tileNodes[hit.id] {
+                    node.alpha = 0.75
+                    node.setScale(1.08)
+                    node.zPosition = 999
+                }
+            }
+        case .changed:
+            if let id = draggingEntryId, let node = tileNodes[id] {
+                node.position = scenePoint
+            }
+        case .ended, .cancelled:
+            if let id = draggingEntryId {
+                GameDataManager.shared.moveMapEntry(id: id, toX: gx, toY: gy)
+                draggingEntryId = nil
+                rebuildMap()
+            }
+        default:
+            break
         }
     }
 }
