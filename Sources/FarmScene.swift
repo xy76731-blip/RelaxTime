@@ -5,7 +5,6 @@ class FarmScene: SKScene {
     private let tileW: CGFloat = 200.0
     private let tileH: CGFloat = 120.0
     
-    // 建築佔地尺寸對照表
     private let buildingSizes: [String: (w: Int, h: Int)] = [
         "storehouse": (2, 2)
     ]
@@ -20,7 +19,6 @@ class FarmScene: SKScene {
     private var minCamX: CGFloat = -400, maxCamX: CGFloat = 400
     private var minCamY: CGFloat = -400, maxCamY: CGFloat = 400
     
-    // 長按移動狀態
     private var draggingEntryId: String? = nil
     private var cancellables = Set<AnyCancellable>()
     
@@ -43,7 +41,6 @@ class FarmScene: SKScene {
         rebuildMap()
         cam.position = CGPoint(x: (minCamX + maxCamX) / 2, y: (minCamY + maxCamY) / 2)
         
-        // 監聽資料變化（作物成長階段改變時自動更新圖片）
         GameDataManager.shared.$plots
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refreshCropOverlays() }
@@ -58,7 +55,6 @@ class FarmScene: SKScene {
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         view.addGestureRecognizer(tap)
         
-        // 長按 0.5 秒進入拖曳移動模式
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         longPress.minimumPressDuration = 0.5
         view.addGestureRecognizer(longPress)
@@ -72,12 +68,12 @@ class FarmScene: SKScene {
         let entries = GameDataManager.shared.mapEntries
         guard !entries.isEmpty else { return }
         
+        // 1. 先計算地圖範圍
         var foundFirst = false
         for entry in entries {
             let size = buildingSizes[entry.imageName] ?? (1, 1)
             let minX = entry.x, maxX = entry.x + size.w - 1
             let minY = entry.y, maxY = entry.y + size.h - 1
-            
             if !foundFirst {
                 mapMinX = minX; mapMaxX = maxX; mapMinY = minY; mapMaxY = maxY
                 foundFirst = true
@@ -85,7 +81,32 @@ class FarmScene: SKScene {
                 mapMinX = min(mapMinX, minX); mapMaxX = max(mapMaxX, maxX)
                 mapMinY = min(mapMinY, minY); mapMaxY = max(mapMaxY, maxY)
             }
+        }
+        
+        // 2. 在最底層每一格預設鋪滿 grass.png，避免移動上方建築/土地時底下變空白
+        let grassTex = getTexture(named: "grass")
+        for gx in mapMinX...mapMaxX {
+            for gy in mapMinY...mapMaxY {
+                let pos = gridToIso(x: CGFloat(gx), y: CGFloat(gy))
+                let bgTile: SKSpriteNode
+                if let tex = grassTex {
+                    bgTile = SKSpriteNode(texture: tex, size: CGSize(width: tileW, height: tileH))
+                } else {
+                    bgTile = SKSpriteNode(color: SKColor(red: 0.48, green: 0.78, blue: 0.34, alpha: 1.0), size: CGSize(width: tileW, height: tileH))
+                }
+                bgTile.position = pos
+                bgTile.zPosition = -100 + CGFloat(gx + gy) * 0.01
+                worldNode.addChild(bgTile)
+            }
+        }
+        
+        // 3. 畫上土地、倉庫、訂單看板、工廠等物件
+        for entry in entries {
+            if entry.imageName == "grass" { continue } // 底層已鋪好草坪
             
+            let size = buildingSizes[entry.imageName] ?? (1, 1)
+            let minX = entry.x, maxX = entry.x + size.w - 1
+            let minY = entry.y, maxY = entry.y + size.h - 1
             let centerX = CGFloat(minX + maxX) / 2.0
             let centerY = CGFloat(minY + maxY) / 2.0
             let pos = gridToIso(x: centerX, y: centerY)
@@ -96,7 +117,14 @@ class FarmScene: SKScene {
             if let tex = getTexture(named: entry.imageName) {
                 sprite = SKSpriteNode(texture: tex, size: drawSize)
             } else {
-                sprite = SKSpriteNode(color: .systemPink.withAlphaComponent(0.6), size: drawSize)
+                // 尚未補上圖片時的占位色塊與文字標籤
+                sprite = SKSpriteNode(color: .systemOrange.withAlphaComponent(0.75), size: CGSize(width: tileW * 0.8, height: tileH * 0.8))
+                let label = SKLabelNode(text: entry.imageName)
+                label.fontSize = 20
+                label.fontName = "Helvetica-Bold"
+                label.fontColor = .white
+                label.verticalAlignmentMode = .center
+                sprite.addChild(label)
             }
             sprite.position = pos
             sprite.zPosition = CGFloat(maxX + maxY)
@@ -117,7 +145,6 @@ class FarmScene: SKScene {
         refreshCropOverlays()
     }
     
-    // 更新所有土地上的 4 階段作物圖片（200x120）
     private func refreshCropOverlays() {
         for (_, node) in cropNodes { node.removeFromParent() }
         cropNodes.removeAll()
@@ -131,7 +158,6 @@ class FarmScene: SKScene {
             if let tex = getTexture(named: plot.stageImageName) {
                 cropSprite = SKSpriteNode(texture: tex, size: size)
             } else {
-                // 尚未補上階段圖片時的淡綠色小圓點提醒
                 cropSprite = SKSpriteNode(color: plot.isReady ? .orange.withAlphaComponent(0.75) : .green.withAlphaComponent(0.55), size: CGSize(width: 48, height: 28))
             }
             cropSprite.position = pos
@@ -168,7 +194,6 @@ class FarmScene: SKScene {
         }
     }
     
-    // MARK: - 手勢操作
     @objc private func handlePan(_ sender: UIPanGestureRecognizer) {
         guard draggingEntryId == nil, let view = self.view else { return }
         let translation = sender.translation(in: view)
