@@ -13,22 +13,69 @@ struct GoodsInfo: Codable {
 // 單一訂單資料（九宮格）
 struct FarmOrder: Codable, Identifiable {
     var id: String = UUID().uuidString
-    var sourceName: String      // 貨源，例如：阿明雜貨鋪
-    var itemId: String          // 所需貨物英文代號，例如：wheat
-    var amount: Int             // 所需數量
-    var rewardGold: Int         // 報酬金幣
-    var rewardExp: Int          // 報酬經驗
+    var sourceName: String
+    var itemId: String
+    var amount: Int
+    var rewardGold: Int
+    var rewardExp: Int
 }
 
-// 單一作物在土地上的狀態
+// 單一作物在土地上的狀態（改用 plantedAt 真實時間，支援後台/離線計時）
 struct CropPlotState: Codable {
     var x: Int
     var y: Int
     var cropName: String
-    var elapsed: Int
-    var total: Int
+    var plantedAt: Date   // 種下的真實時間
+    var total: Int        // 總共需要幾秒
     
-    var isReady: Bool { elapsed >= total }
+    // 相容舊存檔的解碼（如果舊存檔沒有 plantedAt，就用 elapsed 反推）
+    init(x: Int, y: Int, cropName: String, plantedAt: Date = Date(), total: Int) {
+        self.x = x
+        self.y = y
+        self.cropName = cropName
+        self.plantedAt = plantedAt
+        self.total = total
+    }
+    
+    enum CodingKeys: String, CodingKey {
+        case x, y, cropName, plantedAt, total, elapsed
+    }
+    
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        x = try c.decode(Int.self, forKey: .x)
+        y = try c.decode(Int.self, forKey: .y)
+        cropName = try c.decode(String.self, forKey: .cropName)
+        total = try c.decode(Int.self, forKey: .total)
+        if let date = try? c.decode(Date.self, forKey: .plantedAt) {
+            plantedAt = date
+        } else {
+            let oldElapsed = (try? c.decode(Int.self, forKey: .elapsed)) ?? 0
+            plantedAt = Date().addingTimeInterval(-TimeInterval(oldElapsed))
+        }
+    }
+    
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(x, forKey: .x)
+        try c.encode(y, forKey: .y)
+        try c.encode(cropName, forKey: .cropName)
+        try c.encode(plantedAt, forKey: .plantedAt)
+        try c.encode(total, forKey: .total)
+    }
+    
+    // 即時計算已經過幾秒（後台回來立刻準確）
+    var elapsed: Int {
+        return min(total, max(0, Int(Date().timeIntervalSince(plantedAt))))
+    }
+    
+    var remaining: Int {
+        return max(0, total - elapsed)
+    }
+    
+    var isReady: Bool {
+        return elapsed >= total
+    }
     
     var stage: Int {
         let ratio = Double(elapsed) / Double(max(1, total))
@@ -42,7 +89,6 @@ struct CropPlotState: Codable {
     }
 }
 
-// 地圖物件紀錄（可被長按移動）
 struct SavedMapEntry: Codable {
     var id: String
     var x: Int
@@ -51,7 +97,6 @@ struct SavedMapEntry: Codable {
     var eventName: String
 }
 
-// 使用者專屬完整存檔結構（Documents/user_data.json）
 struct UserSaveData: Codable {
     var gold: Int = 100
     var level: Int = 1
@@ -65,13 +110,11 @@ struct UserSaveData: Codable {
 class GameDataManager: ObservableObject {
     static let shared = GameDataManager()
     
-    // 預設與外部載入的資料表
     @Published var goodsDict: [String: GoodsInfo] = [:]
     @Published var levelRequirements: [Int: Int] = [:]
     @Published var orderSources: [String] = []
     @Published var cropDurations: [String: Int] = [:]
     
-    // 玩家即時狀態
     @Published var gold: Int = 100
     @Published var level: Int = 1
     @Published var exp: Int = 0
@@ -79,6 +122,9 @@ class GameDataManager: ObservableObject {
     @Published var plots: [String: CropPlotState] = [:]
     @Published var mapEntries: [SavedMapEntry] = []
     @Published var orders: [FarmOrder] = []
+    
+    // 用來每秒觸發畫面刷新（實際時間是由 plantedAt 計算）
+    @Published var tick: Int = 0
     
     private var timer: AnyCancellable?
     
@@ -101,7 +147,6 @@ class GameDataManager: ObservableObject {
         startTicker()
     }
     
-    // MARK: - 查詢輔助
     static func chineseName(for crop: String) -> String {
         return shared.goodsDict[crop]?.name ?? crop
     }
@@ -129,7 +174,6 @@ class GameDataManager: ObservableObject {
         }
     }
     
-    // MARK: - 讀取外部 Assets 文字清單
     private func loadGoodsList() {
         goodsDict.removeAll()
         if let path = Bundle.main.path(forResource: "goods", ofType: "txt"),
@@ -205,7 +249,6 @@ class GameDataManager: ObservableObject {
         }
     }
     
-    // MARK: - 讀取與寫入使用者專屬存檔
     private func loadUserData() {
         if let data = try? Data(contentsOf: saveFileURL),
            let decoded = try? JSONDecoder().decode(UserSaveData.self, from: data) {
@@ -264,7 +307,6 @@ class GameDataManager: ObservableObject {
         saveUserData()
     }
     
-    // MARK: - 經濟與經驗值
     func addGold(_ amount: Int) {
         gold += amount
         saveUserData()
@@ -279,7 +321,6 @@ class GameDataManager: ObservableObject {
         saveUserData()
     }
     
-    // 從倉庫賣出貨物
     func sellItem(id: String, count: Int = 1) {
         let current = resources[id] ?? 0
         guard current >= count else { return }
@@ -293,7 +334,6 @@ class GameDataManager: ObservableObject {
         saveUserData()
     }
     
-    // MARK: - 訂單系統（九宮格）
     func refillOrders() {
         let allItems = Array(goodsDict.keys)
         guard !allItems.isEmpty else { return }
@@ -331,7 +371,6 @@ class GameDataManager: ObservableObject {
         refillOrders()
     }
     
-    // MARK: - 工廠加工（例如：2 小麥 -> 1 麵包）
     func craftBread() -> Bool {
         let wheatCount = resources["wheat"] ?? 0
         guard wheatCount >= 2 else { return false }
@@ -343,7 +382,6 @@ class GameDataManager: ObservableObject {
         return true
     }
     
-    // MARK: - 地圖移動與種植
     func moveMapEntry(id: String, toX newX: Int, toY newY: Int) {
         guard let index = mapEntries.firstIndex(where: { $0.id == id }) else { return }
         let oldX = mapEntries[index].x
@@ -363,39 +401,36 @@ class GameDataManager: ObservableObject {
         saveUserData()
     }
     
-    func plantCrop(x: Int, y: Int, cropName: String) {
-        let total = cropDurations[cropName] ?? 120
+    // 種植（只在這塊地是空的時候才種，方便批量滑動）
+    @discardableResult
+    func plantCrop(x: Int, y: Int, cropName: String) -> Bool {
         let key = "\(x),\(y)"
-        plots[key] = CropPlotState(x: x, y: y, cropName: cropName, elapsed: 0, total: total)
+        guard plots[key] == nil else { return false }
+        let total = cropDurations[cropName] ?? 120
+        plots[key] = CropPlotState(x: x, y: y, cropName: cropName, plantedAt: Date(), total: total)
         saveUserData()
+        return true
     }
     
-    func harvestCrop(x: Int, y: Int) {
+    // 收成（只在這塊地已成熟時才收成，方便批量滑動）
+    @discardableResult
+    func harvestCrop(x: Int, y: Int) -> Bool {
         let key = "\(x),\(y)"
-        guard let plot = plots[key], plot.isReady else { return }
+        guard let plot = plots[key], plot.isReady else { return false }
         resources[plot.cropName, default: 0] += 1
         let info = goodsInfo(for: plot.cropName)
         addExp(info.exp)
         plots.removeValue(forKey: key)
         saveUserData()
+        return true
     }
     
+    // 僅用來每秒通知 UI 更新畫面，真正時間由 plantedAt 決定（後台切回來立刻準確）
     private func startTicker() {
         timer = Timer.publish(every: 1.0, on: .main, in: .common)
             .autoconnect()
             .sink { [weak self] _ in
-                guard let self = self else { return }
-                var changed = false
-                for (key, var plot) in self.plots {
-                    if plot.elapsed < plot.total {
-                        plot.elapsed += 1
-                        self.plots[key] = plot
-                        changed = true
-                    }
-                }
-                if changed {
-                    self.saveUserData()
-                }
+                self?.tick &+= 1
             }
     }
 }
