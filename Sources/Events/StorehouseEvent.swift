@@ -21,8 +21,8 @@ struct StorehouseEventView: View {
                 VStack(spacing: 10) {
                     ForEach(dataManager.resources.keys.sorted(), id: \.self) { name in
                         HStack(spacing: 12) {
-                            // 讀取倉庫圖示：{作物}_icon.png（200x200）
-                            if let path = Bundle.main.path(forResource: "\(name)_icon", ofType: "png"),
+                            // 直接讀取倉庫圖示：{作物}.png（例如 grass.png、wheat.png）
+                            if let path = Bundle.main.path(forResource: name, ofType: "png"),
                                let uiImg = UIImage(contentsOfFile: path) {
                                 Image(uiImage: uiImg)
                                     .resizable()
